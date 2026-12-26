@@ -17,7 +17,7 @@
 #![deny(unsafe_code)]
 
 #[cfg(feature = "serde")]
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 pub mod topology;
 
@@ -76,13 +76,13 @@ pub struct NegativeResult {
 impl NegativeResult {
     /// Returns true if no forbidden behaviors were triggered
     pub fn is_clean(&self) -> bool {
-        self.violations.is_empty()
+        self.total_checked > 0 && self.violations.is_empty()
     }
 
     /// Returns the ratio of clean values to total checked
     pub fn clean_ratio(&self) -> f64 {
         if self.total_checked == 0 {
-            1.0
+            f64::NAN
         } else {
             self.clean_count as f64 / self.total_checked as f64
         }
@@ -224,7 +224,7 @@ where
     /// Returns the ratio of forbidden space that remains unoccupied
     pub fn negative_space_ratio(&self) -> f64 {
         if self.forbidden_keys.is_empty() {
-            return 1.0;
+            return f64::NAN;
         }
         let intrusions = self.check_intrusions().len();
         1.0 - (intrusions as f64 / self.forbidden_keys.len() as f64)
@@ -278,7 +278,10 @@ impl ConservedQuantity {
     /// Check if this quantity is conserved relative to an initial value.
     /// One-sided: allows increase, only flags decrease beyond tolerance.
     pub fn is_conserved(&self, initial: f64) -> bool {
-        self.value >= initial - self.tolerance
+        self.value.is_finite()
+            && initial.is_finite()
+            && self.tolerance.is_finite()
+            && self.value >= initial - self.tolerance
     }
 }
 
@@ -301,15 +304,18 @@ impl ConservationChecker {
 
     /// Register a conserved quantity with its initial value and tolerance
     pub fn register(&mut self, name: &str, initial_value: f64, tolerance: f64) {
-        self.initial.insert(name.to_string(), (initial_value, tolerance));
+        self.initial
+            .insert(name.to_string(), (initial_value, tolerance));
         self.current.insert(name.to_string(), initial_value);
     }
 
     /// Update a quantity's current value
-    pub fn update(&mut self, name: &str, value: f64) {
+    pub fn update(&mut self, name: &str, value: f64) -> bool {
         if let Some(current) = self.current.get_mut(name) {
             *current = value;
+            return true;
         }
+        false
     }
 
     /// Snapshot current state into history
@@ -322,7 +328,8 @@ impl ConservationChecker {
         self.current
             .iter()
             .map(|(name, value)| {
-                let (_initial, tolerance) = self.initial.get(name).copied().unwrap_or((*value, 0.0));
+                let (_initial, tolerance) =
+                    self.initial.get(name).copied().unwrap_or((*value, 0.0));
                 ConservedQuantity {
                     name: name.clone(),
                     value: *value,
@@ -334,12 +341,11 @@ impl ConservationChecker {
 
     /// Check if a specific quantity is conserved
     pub fn is_conserved(&self, name: &str) -> bool {
-        if let (Some((initial, tolerance)), Some(current)) =
-            (self.initial.get(name), self.current.get(name))
-        {
-            *current >= *initial - *tolerance
-        } else {
-            true
+        match (self.initial.get(name), self.current.get(name)) {
+            (Some(&(initial, tolerance)), Some(&value)) => {
+                ConservedQuantity::new(name, value, tolerance).is_conserved(initial)
+            }
+            _ => false,
         }
     }
 
@@ -460,7 +466,7 @@ pub struct CrackleResult {
 impl CrackleResult {
     /// Returns true if all cooling assertions passed
     pub fn is_sound(&self) -> bool {
-        self.violations.is_empty()
+        self.total_values > 0 && self.assertion_count > 0 && self.violations.is_empty()
     }
 }
 
@@ -469,153 +475,162 @@ impl CrackleResult {
 /// Tests the SPACE between components, not the components themselves.
 /// Inspired by "the cathedral is not the stone — it is the space the stone makes room for."
 pub struct CathedralProbe {
-    /// Component names
     components: Vec<String>,
-    /// Edges (connections) between components with weights
-    edges: HashMap<(String, String), f64>,
+    edges: HashMap<(usize, usize), f64>,
 }
 
+/// Most components a spectrum is computed for.
+pub const MAX_SPECTRUM_COMPONENTS: usize = 256;
+
+/// Why a connection was refused.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectError {
+    /// No component has this name.
+    UnknownComponent(String),
+    /// A component cannot be connected to itself.
+    SelfLoop,
+    /// The weight is negative or not a finite number.
+    BadWeight(f64),
+}
+
+impl std::fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownComponent(c) => write!(f, "unknown component {c:?}"),
+            Self::SelfLoop => write!(f, "a component cannot connect to itself"),
+            Self::BadWeight(w) => write!(f, "weight {w} is not a finite number of at least 0"),
+        }
+    }
+}
+
+impl std::error::Error for ConnectError {}
+
 impl CathedralProbe {
-    /// Create a new cathedral probe with named components
+    /// A probe over these components. A repeated name is one component.
     pub fn new(components: Vec<&str>) -> Self {
+        let mut seen = HashSet::new();
         Self {
-            components: components.iter().map(|s| s.to_string()).collect(),
+            components: components
+                .into_iter()
+                .filter(|c| seen.insert(*c))
+                .map(str::to_string)
+                .collect(),
             edges: HashMap::new(),
         }
     }
 
-    /// Add a connection between two components
-    pub fn connect(&mut self, a: &str, b: &str, weight: f64) {
-        self.edges.insert((a.to_string(), b.to_string()), weight);
+    /// Set the weight of the undirected edge between two components.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConnectError`] and changes nothing for an unknown name, a self
+    /// loop, or a weight that is negative or not finite.
+    pub fn connect(&mut self, a: &str, b: &str, weight: f64) -> Result<(), ConnectError> {
+        let find = |name: &str| {
+            self.components
+                .iter()
+                .position(|c| c == name)
+                .ok_or_else(|| ConnectError::UnknownComponent(name.to_string()))
+        };
+        let (i, j) = (find(a)?, find(b)?);
+        if i == j {
+            return Err(ConnectError::SelfLoop);
+        }
+        if !(weight.is_finite() && weight >= 0.0) {
+            return Err(ConnectError::BadWeight(weight));
+        }
+        self.edges.insert((i.min(j), i.max(j)), weight);
+        Ok(())
     }
 
-    /// Compute the Laplacian spectrum of the component graph.
-    /// The spectrum reveals the "space between components."
+    /// Eigenvalues of the graph Laplacian, smallest first. Empty if there are no
+    /// components, more than [`MAX_SPECTRUM_COMPONENTS`], or the weights overflow.
     pub fn spectrum(&self) -> Vec<f64> {
         let n = self.components.len();
-        if n == 0 {
+        if n > MAX_SPECTRUM_COMPONENTS {
             return Vec::new();
         }
-        // Build adjacency matrix
-        let mut adj = vec![vec![0.0f64; n]; n];
-        let mut degree = vec![0.0f64; n];
-        for ((a, b), w) in &self.edges {
-            let i = self.components.iter().position(|c| c == a).unwrap_or(0);
-            let j = self.components.iter().position(|c| c == b).unwrap_or(0);
-            adj[i][j] += w;
-            adj[j][i] += w;
-            degree[i] += w;
-            degree[j] += w;
+        let mut m = vec![vec![0.0f64; n]; n];
+        for (&(i, j), &w) in &self.edges {
+            m[i][j] -= w;
+            m[j][i] -= w;
+            m[i][i] += w;
+            m[j][j] += w;
         }
-        // Build Laplacian: L = D - A
-        let mut lap = vec![vec![0.0f64; n]; n];
-        for i in 0..n {
-            for j in 0..n {
-                lap[i][j] = if i == j { degree[i] } else { -adj[i][j] };
-            }
+        if m.iter().flatten().any(|x| !x.is_finite()) {
+            return Vec::new();
         }
-        // Compute eigenvalues via power iteration for each
-        // For small matrices, use a simple Jacobi-like approach
-        // For robustness, compute characteristic polynomial coefficients
-        if n == 1 {
-            return vec![lap[0][0]];
-        }
-        if n == 2 {
-            let trace = lap[0][0] + lap[1][1];
-            let det = lap[0][0] * lap[1][1] - lap[0][1] * lap[1][0];
-            let disc = (trace * trace - 4.0 * det).max(0.0).sqrt();
-            let mut eigs = vec![(trace + disc) / 2.0, (trace - disc) / 2.0];
-            eigs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            return eigs;
-        }
-        // For n >= 3: QR algorithm (simplified)
-        let mut mat = lap;
-        for _ in 0..100 {
-            // QR decomposition via Gram-Schmidt
-            let (q, r) = qr_decompose(&mat, n);
-            mat = mat_mul(&r, &q, n);
-        }
-        let mut eigs: Vec<f64> = (0..n).map(|i| mat[i][i]).collect();
-        eigs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        eigs
+        jacobi_eigenvalues(m)
     }
 
-    /// Returns the Fiedler value (second-smallest eigenvalue).
-    /// Higher = better connected space between components.
-    pub fn fiedler_value(&self) -> f64 {
-        let spec = self.spectrum();
-        if spec.len() >= 2 {
-            spec[1]
-        } else {
-            0.0
-        }
+    /// The second smallest eigenvalue, or `None` if it cannot be computed
+    /// (fewer than two components, or no spectrum).
+    pub fn fiedler_value(&self) -> Option<f64> {
+        self.spectrum().get(1).copied()
     }
 
-    /// Returns the Cheeger constant approximation.
-    /// Measures the "bottleneck" in the space between components.
-    pub fn cheeger_constant(&self) -> f64 {
-        let fiedler = self.fiedler_value();
-        let n = self.components.len() as f64;
-        if n <= 1.0 {
-            return 0.0;
-        }
-        (fiedler / 2.0).clamp(0.0, 1.0)
+    /// A lower bound on the Cheeger constant (edge expansion): half the Fiedler
+    /// value. It is not the constant itself.
+    pub fn cheeger_lower_bound(&self) -> Option<f64> {
+        self.fiedler_value().map(|f| f.max(0.0) / 2.0)
     }
 
-    /// Check if the space between components is healthy
+    /// True only if the graph is connected and its Fiedler value is at least
+    /// `min_fiedler`. False when that is not known.
     pub fn is_healthy(&self, min_fiedler: f64) -> bool {
-        self.fiedler_value() >= min_fiedler
+        self.fiedler_value()
+            .is_some_and(|f| f > 1e-9 && f >= min_fiedler)
     }
 
-    /// Returns the number of components
+    /// How many components there are.
     pub fn component_count(&self) -> usize {
         self.components.len()
     }
 
-    /// Returns the number of edges
+    /// How many edges have been set.
     pub fn edge_count(&self) -> usize {
         self.edges.len()
     }
 }
 
-/// QR decomposition for eigenvalue computation
-fn qr_decompose(mat: &[Vec<f64>], n: usize) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
-    let mut q = vec![vec![0.0; n]; n];
-    let mut r = vec![vec![0.0; n]; n];
-    let mut v = vec![vec![0.0; n]; n];
-    for j in 0..n {
-        for i in 0..n {
-            v[i][j] = mat[i][j];
-        }
-        for i in 0..j {
-            let dot: f64 = (0..n).map(|k| mat[k][j] * q[k][i]).sum();
-            r[i][j] = dot;
-            for k in 0..n {
-                v[k][j] -= dot * q[k][i];
+/// Cyclic Jacobi rotations on a symmetric matrix.
+fn jacobi_eigenvalues(mut m: Vec<Vec<f64>>) -> Vec<f64> {
+    let n = m.len();
+    let scale = m.iter().flatten().fold(0.0f64, |a, x| a.max(x.abs()));
+    // Rotations converge quadratically; 60 sweeps is far more than is needed.
+    for _ in 0..60 {
+        let mut rotated = false;
+        for p in 0..n {
+            for q in p + 1..n {
+                if m[p][q].abs() <= scale * 1e-15 {
+                    continue;
+                }
+                rotated = true;
+                let theta = (m[q][q] - m[p][p]) / (2.0 * m[p][q]);
+                let t = theta.signum() / (theta.abs() + theta.hypot(1.0));
+                let c = 1.0 / t.hypot(1.0);
+                let s = t * c;
+                for row in m.iter_mut() {
+                    let (a, b) = (row[p], row[q]);
+                    row[p] = c * a - s * b;
+                    row[q] = s * a + c * b;
+                }
+                let (head, tail) = m.split_at_mut(q);
+                for (x, y) in head[p].iter_mut().zip(tail[0].iter_mut()) {
+                    let (a, b) = (*x, *y);
+                    *x = c * a - s * b;
+                    *y = s * a + c * b;
+                }
             }
         }
-        let norm: f64 = (0..n).map(|k| v[k][j] * v[k][j]).sum::<f64>().sqrt();
-        r[j][j] = if norm < 1e-12 { 0.0 } else { norm };
-        for k in 0..n {
-            q[k][j] = if norm < 1e-12 { 0.0 } else { v[k][j] / norm };
+        if !rotated {
+            break;
         }
     }
-    (q, r)
+    let mut eigs: Vec<f64> = (0..n).map(|i| m[i][i]).collect();
+    eigs.sort_by(f64::total_cmp);
+    eigs
 }
-
-fn mat_mul(a: &[Vec<f64>], b: &[Vec<f64>], n: usize) -> Vec<Vec<f64>> {
-    let mut c = vec![vec![0.0; n]; n];
-    for i in 0..n {
-        for j in 0..n {
-            for k in 0..n {
-                c[i][j] += a[i][k] * b[k][j];
-            }
-        }
-    }
-    c
-}
-
-// ─── Tests ───────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -756,7 +771,7 @@ mod tests {
     fn test_space_map_no_forbidden() {
         let mut sm = SpaceMap::<&str, i32>::new();
         sm.occupy("a", 1);
-        assert!((sm.negative_space_ratio() - 1.0).abs() < 0.01);
+        assert!(sm.negative_space_ratio().is_nan());
     }
 
     // === ConservationChecker Tests ===
@@ -819,15 +834,15 @@ mod tests {
     #[test]
     fn test_conservation_unknown_quantity() {
         let cc = ConservationChecker::new();
-        assert!(cc.is_conserved("unknown")); // Unknown = trivially conserved
+        assert!(!cc.is_conserved("unknown")); // not known is not a pass
     }
 
     // === CracklePhase Tests ===
 
     #[test]
     fn test_crackle_basic() {
-        let mut cp = CracklePhase::<i32>::new()
-            .on_cool("no negatives", |vals| vals.iter().all(|v| *v >= 0));
+        let mut cp =
+            CracklePhase::<i32>::new().on_cool("no negatives", |vals| vals.iter().all(|v| *v >= 0));
         cp.fire(1);
         cp.fire(2);
         cp.fire(3);
@@ -838,8 +853,8 @@ mod tests {
 
     #[test]
     fn test_crackle_violation() {
-        let mut cp = CracklePhase::<i32>::new()
-            .on_cool("all positive", |vals| vals.iter().all(|v| *v > 0));
+        let mut cp =
+            CracklePhase::<i32>::new().on_cool("all positive", |vals| vals.iter().all(|v| *v > 0));
         cp.fire(1);
         cp.fire(-1);
         cp.fire(3);
@@ -867,13 +882,14 @@ mod tests {
 
     #[test]
     fn test_crackle_cooling_detects_patterns() {
-        let mut cp = CracklePhase::<f64>::new()
-            .on_cool("variance reasonable", |vals| {
-                if vals.is_empty() { return true; }
-                let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-                let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64;
-                var < 1000.0
-            });
+        let mut cp = CracklePhase::<f64>::new().on_cool("variance reasonable", |vals| {
+            if vals.is_empty() {
+                return true;
+            }
+            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+            let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64;
+            var < 1000.0
+        });
         for i in 0..100 {
             cp.fire((i as f64 * 0.1).sin());
         }
@@ -883,8 +899,7 @@ mod tests {
 
     #[test]
     fn test_crackle_empty() {
-        let mut cp = CracklePhase::<i32>::new()
-            .on_cool("non-empty", |vals| !vals.is_empty());
+        let mut cp = CracklePhase::<i32>::new().on_cool("non-empty", |vals| !vals.is_empty());
         let result = cp.cool();
         assert!(!result.is_sound()); // empty violates "non-empty"
     }
@@ -903,9 +918,9 @@ mod tests {
     #[test]
     fn test_cathedral_basic() {
         let mut cp = CathedralProbe::new(vec!["a", "b", "c"]);
-        cp.connect("a", "b", 1.0);
-        cp.connect("b", "c", 1.0);
-        cp.connect("a", "c", 1.0);
+        cp.connect("a", "b", 1.0).unwrap();
+        cp.connect("b", "c", 1.0).unwrap();
+        cp.connect("a", "c", 1.0).unwrap();
         assert_eq!(cp.component_count(), 3);
         assert_eq!(cp.edge_count(), 3);
     }
@@ -913,9 +928,9 @@ mod tests {
     #[test]
     fn test_cathedral_spectrum() {
         let mut cp = CathedralProbe::new(vec!["a", "b", "c"]);
-        cp.connect("a", "b", 1.0);
-        cp.connect("b", "c", 1.0);
-        cp.connect("a", "c", 1.0);
+        cp.connect("a", "b", 1.0).unwrap();
+        cp.connect("b", "c", 1.0).unwrap();
+        cp.connect("a", "c", 1.0).unwrap();
         let spectrum = cp.spectrum();
         assert_eq!(spectrum.len(), 3);
         // First eigenvalue of Laplacian should be ~0
@@ -925,8 +940,8 @@ mod tests {
     #[test]
     fn test_cathedral_fiedler() {
         let mut cp = CathedralProbe::new(vec!["a", "b"]);
-        cp.connect("a", "b", 1.0);
-        let fiedler = cp.fiedler_value();
+        cp.connect("a", "b", 1.0).unwrap();
+        let fiedler = cp.fiedler_value().unwrap();
         assert!(fiedler > 0.0); // Connected graph has positive Fiedler value
     }
 
@@ -934,25 +949,25 @@ mod tests {
     fn test_cathedral_disconnected() {
         let cp = CathedralProbe::new(vec!["a", "b"]);
         // No edges — disconnected
-        let fiedler = cp.fiedler_value();
+        let fiedler = cp.fiedler_value().unwrap();
         assert!(fiedler.abs() < 0.1); // Disconnected graph has ~0 Fiedler value
     }
 
     #[test]
     fn test_cathedral_healthy() {
         let mut cp = CathedralProbe::new(vec!["a", "b", "c"]);
-        cp.connect("a", "b", 1.0);
-        cp.connect("b", "c", 1.0);
-        cp.connect("a", "c", 1.0);
+        cp.connect("a", "b", 1.0).unwrap();
+        cp.connect("b", "c", 1.0).unwrap();
+        cp.connect("a", "c", 1.0).unwrap();
         assert!(cp.is_healthy(0.1));
     }
 
     #[test]
     fn test_cathedral_cheeger() {
         let mut cp = CathedralProbe::new(vec!["a", "b"]);
-        cp.connect("a", "b", 1.0);
-        let cheeger = cp.cheeger_constant();
-        assert!(cheeger >= 0.0 && cheeger <= 1.0);
+        cp.connect("a", "b", 1.0).unwrap();
+        let cheeger = cp.cheeger_lower_bound().unwrap();
+        assert!((0.0..=1.0).contains(&cheeger));
     }
 
     #[test]
@@ -972,9 +987,9 @@ mod tests {
     #[test]
     fn test_cathedral_weighted_edges() {
         let mut cp = CathedralProbe::new(vec!["a", "b", "c"]);
-        cp.connect("a", "b", 10.0); // Strong connection
-        cp.connect("b", "c", 0.1);  // Weak connection
-        let fiedler = cp.fiedler_value();
+        cp.connect("a", "b", 10.0).unwrap(); // Strong connection
+        cp.connect("b", "c", 0.1).unwrap(); // Weak connection
+        let fiedler = cp.fiedler_value().unwrap();
         assert!(fiedler > 0.0);
     }
 
@@ -986,9 +1001,7 @@ mod tests {
         let nt = NegativeTest::<Vec<i32>>::new()
             .forbid("empty output", |v| v.is_empty())
             .forbid("contains negative", |v| v.iter().any(|x| *x < 0))
-            .forbid("unsorted", |v| {
-                v.windows(2).any(|w| w[0] > w[1])
-            });
+            .forbid("unsorted", |v| v.windows(2).any(|w| w[0] > w[1]));
 
         let output = vec![1, 2, 3, 4, 5];
         let result = nt.check(&output);
@@ -1000,11 +1013,10 @@ mod tests {
         let mut cc = ConservationChecker::new();
         cc.register("total_output", 100.0, 1.0);
 
-        let mut cp = CracklePhase::<f64>::new()
-            .on_cool("sum near 100", |vals| {
-                let total: f64 = vals.iter().sum();
-                (total - 100.0).abs() < 5.0
-            });
+        let mut cp = CracklePhase::<f64>::new().on_cool("sum near 100", |vals| {
+            let total: f64 = vals.iter().sum();
+            (total - 100.0).abs() < 5.0
+        });
 
         // Fire 10 values that sum to 100
         for v in [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0] {
@@ -1024,8 +1036,7 @@ mod tests {
         sm.forbid("error");
         sm.forbid("overflow");
 
-        let nt = NegativeTest::<i32>::new()
-            .forbid("negative", |x| *x < 0);
+        let nt = NegativeTest::<i32>::new().forbid("negative", |x| *x < 0);
 
         let results = vec![("ok", vec![1, 2, 3]), ("error", vec![-1, 2, 3])];
         for (key, values) in &results {

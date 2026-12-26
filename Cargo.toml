@@ -1,12 +1,13 @@
 [package]
 name = "negative-space-testing"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "A testing framework where you define what code DOES NOT do — inspired by the meteorologist's blindness"
 license = "MIT"
 repository = "https://github.com/SuperInstance/negative-space-testing"
 keywords = ["testing", "negative-space", "constraints", "property-testing"]
 categories = ["development-tools::testing"]
+exclude = ["AGENT.md", "memory/", "target/", "TEST-DIARY.md", "src/cathedral.rs", "src/conservation.rs", "src/crackle.rs", "src/negative_test.rs", "src/space_map.rs"]
 
 [features]
 default = []
