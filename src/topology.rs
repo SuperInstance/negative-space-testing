@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[cfg(feature = "serde")]
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 // ─── SimplicialComplex ───────────────────────────────────────────────
 
@@ -152,7 +152,11 @@ impl SimplicialComplex {
 
     /// Returns true if the complex contains a specific simplex.
     pub fn contains(&self, simplex: &BTreeSet<String>) -> bool {
-        let dim = if simplex.is_empty() { return false } else { simplex.len() - 1 };
+        let dim = if simplex.is_empty() {
+            return false;
+        } else {
+            simplex.len() - 1
+        };
         self.simplices
             .get(&dim)
             .is_some_and(|ss| ss.iter().any(|s| s == simplex))
@@ -310,14 +314,17 @@ impl SimplicialComplex {
     ///
     /// Reference: Hatcher (2002), §2.1
     #[allow(clippy::type_complexity)]
-    fn boundary_matrix(&self, k: usize) -> (Vec<Vec<i64>>, Vec<BTreeSet<String>>, Vec<BTreeSet<String>>) {
+    fn boundary_matrix(
+        &self,
+        k: usize,
+    ) -> (Vec<Vec<i64>>, Vec<BTreeSet<String>>, Vec<BTreeSet<String>>) {
         if k == 0 {
             // ∂₀ maps vertices to the empty set — matrix is 0×n
             let source = self.simplices_of_dim(0);
             return (Vec::new(), Vec::new(), source);
         }
         let target = self.simplices_of_dim(k - 1); // (k-1)-simplices
-        let source = self.simplices_of_dim(k);      // k-simplices
+        let source = self.simplices_of_dim(k); // k-simplices
 
         if source.is_empty() {
             return (Vec::new(), target, source);
@@ -649,10 +656,7 @@ impl SimplicialComplex {
             let edges = self.boundary(&tri);
             // If all edges exist, a cycle existed from the birth of the last edge
             // and dies at the birth of the triangle
-            let edge_births: Vec<f64> = edges
-                .iter()
-                .map(&simplex_filtration)
-                .collect();
+            let edge_births: Vec<f64> = edges.iter().map(&simplex_filtration).collect();
             let latest_edge = edge_births.iter().cloned().fold(0.0f64, f64::max);
             if tri_birth > latest_edge {
                 points.push(PersistencePoint {
@@ -681,11 +685,26 @@ impl SimplicialComplex {
             for i in 0..n {
                 for j in (i + 1)..n {
                     for k in (j + 1)..n {
-                        let e1: BTreeSet<String> = [verts_list[i].clone(), verts_list[j].clone()].into_iter().collect();
-                        let e2: BTreeSet<String> = [verts_list[j].clone(), verts_list[k].clone()].into_iter().collect();
-                        let e3: BTreeSet<String> = [verts_list[i].clone(), verts_list[k].clone()].into_iter().collect();
-                        if edge_set.contains(&e1) && edge_set.contains(&e2) && edge_set.contains(&e3) {
-                            let tri: BTreeSet<String> = [verts_list[i].clone(), verts_list[j].clone(), verts_list[k].clone()].into_iter().collect();
+                        let e1: BTreeSet<String> = [verts_list[i].clone(), verts_list[j].clone()]
+                            .into_iter()
+                            .collect();
+                        let e2: BTreeSet<String> = [verts_list[j].clone(), verts_list[k].clone()]
+                            .into_iter()
+                            .collect();
+                        let e3: BTreeSet<String> = [verts_list[i].clone(), verts_list[k].clone()]
+                            .into_iter()
+                            .collect();
+                        if edge_set.contains(&e1)
+                            && edge_set.contains(&e2)
+                            && edge_set.contains(&e3)
+                        {
+                            let tri: BTreeSet<String> = [
+                                verts_list[i].clone(),
+                                verts_list[j].clone(),
+                                verts_list[k].clone(),
+                            ]
+                            .into_iter()
+                            .collect();
                             if !triangles.contains(&tri) {
                                 // Unfilled triangle = persistent 1-cycle
                                 let birth = [e1, e2, e3]
@@ -746,10 +765,7 @@ pub fn nerve(coverage_sets: &[HashSet<usize>]) -> SimplicialComplex {
                 .copied()
                 .collect();
             if !intersection.is_empty() {
-                complex.add_simplex(BTreeSet::from([
-                    format!("test_{i}"),
-                    format!("test_{j}"),
-                ]));
+                complex.add_simplex(BTreeSet::from([format!("test_{i}"), format!("test_{j}")]));
             }
         }
     }
@@ -762,10 +778,7 @@ pub fn nerve(coverage_sets: &[HashSet<usize>]) -> SimplicialComplex {
                     .intersection(&coverage_sets[j])
                     .copied()
                     .collect();
-                let ijk: HashSet<_> = ij
-                    .intersection(&coverage_sets[k])
-                    .copied()
-                    .collect();
+                let ijk: HashSet<_> = ij.intersection(&coverage_sets[k]).copied().collect();
                 if !ijk.is_empty() {
                     complex.add_simplex(BTreeSet::from([
                         format!("test_{i}"),
@@ -789,10 +802,7 @@ pub fn nerve(coverage_sets: &[HashSet<usize>]) -> SimplicialComplex {
                         .intersection(&coverage_sets[k])
                         .copied()
                         .collect::<HashSet<_>>();
-                    let ijkl: HashSet<_> = ijk
-                        .intersection(&coverage_sets[l])
-                        .copied()
-                        .collect();
+                    let ijkl: HashSet<_> = ijk.intersection(&coverage_sets[l]).copied().collect();
                     if !ijkl.is_empty() {
                         complex.add_simplex(BTreeSet::from([
                             format!("test_{i}"),
@@ -935,10 +945,7 @@ mod tests {
 
     #[test]
     fn test_from_traces_disconnected() {
-        let traces = vec![
-            vec!["a".into(), "b".into()],
-            vec!["c".into(), "d".into()],
-        ];
+        let traces = vec![vec!["a".into(), "b".into()], vec!["c".into(), "d".into()]];
         let sc = SimplicialComplex::from_traces(&traces);
         assert_eq!(sc.vertex_count(), 4);
     }
@@ -1196,10 +1203,7 @@ mod tests {
 
     #[test]
     fn test_nerve_disjoint_sets() {
-        let sets = vec![
-            HashSet::from([1, 2, 3]),
-            HashSet::from([4, 5, 6]),
-        ];
+        let sets = vec![HashSet::from([1, 2, 3]), HashSet::from([4, 5, 6])];
         let sc = nerve(&sets);
         assert_eq!(sc.vertex_count(), 2);
         assert_eq!(sc.simplex_count(1), 0); // no edges (no overlap)
@@ -1207,10 +1211,7 @@ mod tests {
 
     #[test]
     fn test_nerve_overlapping_sets() {
-        let sets = vec![
-            HashSet::from([1, 2, 3]),
-            HashSet::from([3, 4, 5]),
-        ];
+        let sets = vec![HashSet::from([1, 2, 3]), HashSet::from([3, 4, 5])];
         let sc = nerve(&sets);
         assert_eq!(sc.vertex_count(), 2);
         assert_eq!(sc.simplex_count(1), 1); // one edge (overlap at 3)
@@ -1251,10 +1252,7 @@ mod tests {
 
     #[test]
     fn test_nerve_empty_set_ignored() {
-        let sets = vec![
-            HashSet::new(),
-            HashSet::from([1]),
-        ];
+        let sets = vec![HashSet::new(), HashSet::from([1])];
         let sc = nerve(&sets);
         assert_eq!(sc.vertex_count(), 1);
     }
@@ -1329,10 +1327,7 @@ mod tests {
     #[test]
     fn test_betti_disconnected_test_groups() {
         // Two completely independent test groups
-        let traces = vec![
-            vec!["a".into(), "b".into()],
-            vec!["c".into(), "d".into()],
-        ];
+        let traces = vec![vec!["a".into(), "b".into()], vec!["c".into(), "d".into()]];
         let sc = SimplicialComplex::from_traces(&traces);
         assert_eq!(sc.connected_components(), 2);
     }
@@ -1357,9 +1352,9 @@ mod tests {
     fn test_nerve_captures_coverage_structure() {
         // Three tests that all cover a shared function
         let sets = vec![
-            HashSet::from([0, 1, 2]),   // covers lines 0,1,2
-            HashSet::from([2, 3, 4]),   // covers lines 2,3,4
-            HashSet::from([1, 2, 5]),   // covers lines 1,2,5
+            HashSet::from([0, 1, 2]), // covers lines 0,1,2
+            HashSet::from([2, 3, 4]), // covers lines 2,3,4
+            HashSet::from([1, 2, 5]), // covers lines 1,2,5
         ];
         let sc = nerve(&sets);
         // All pairs overlap, and all three overlap at line 2
@@ -1431,7 +1426,10 @@ mod tests {
     fn test_complex_with_tetrahedron() {
         let mut sc = SimplicialComplex::new();
         sc.add_simplex(BTreeSet::from([
-            "a".into(), "b".into(), "c".into(), "d".into(),
+            "a".into(),
+            "b".into(),
+            "c".into(),
+            "d".into(),
         ]));
         assert_eq!(sc.dimension(), 3);
         assert_eq!(sc.simplex_count(0), 4);
@@ -1446,7 +1444,10 @@ mod tests {
     fn test_betti_tetrahedron() {
         let mut sc = SimplicialComplex::new();
         sc.add_simplex(BTreeSet::from([
-            "a".into(), "b".into(), "c".into(), "d".into(),
+            "a".into(),
+            "b".into(),
+            "c".into(),
+            "d".into(),
         ]));
         let betti = sc.betti_numbers();
         assert_eq!(betti[0], 1); // one component, contractible
@@ -1468,8 +1469,16 @@ mod tests {
     #[test]
     fn test_from_traces_realistic_suite() {
         let traces = vec![
-            vec!["auth.login".into(), "auth.validate".into(), "db.query".into()],
-            vec!["auth.login".into(), "auth.validate".into(), "cache.check".into()],
+            vec![
+                "auth.login".into(),
+                "auth.validate".into(),
+                "db.query".into(),
+            ],
+            vec![
+                "auth.login".into(),
+                "auth.validate".into(),
+                "cache.check".into(),
+            ],
             vec!["auth.logout".into(), "auth.validate".into()],
             vec!["admin.panel".into(), "admin.check_perms".into()],
         ];
@@ -1515,11 +1524,7 @@ mod tests {
 
     #[test]
     fn test_nerve_euler_disjoint() {
-        let sets = vec![
-            HashSet::from([1]),
-            HashSet::from([2]),
-            HashSet::from([3]),
-        ];
+        let sets = vec![HashSet::from([1]), HashSet::from([2]), HashSet::from([3])];
         let sc = nerve(&sets);
         // 3 disconnected vertices
         assert_eq!(sc.euler_characteristic(), 3);
@@ -1597,7 +1602,7 @@ mod tests {
             HashSet::from([0, 1, 2, 3]),
             HashSet::from([2, 3, 4, 5]),
             HashSet::from([4, 5, 6, 7]),
-            HashSet::from([0, 7]),        // connects test_0 and test_3
+            HashSet::from([0, 7]), // connects test_0 and test_3
         ];
         let sc = nerve(&sets);
         assert_eq!(sc.vertex_count(), 4);
@@ -1708,9 +1713,8 @@ mod tests {
     #[test]
     fn test_boundary_of_tetrahedron() {
         let sc = SimplicialComplex::new();
-        let tet: BTreeSet<String> = BTreeSet::from([
-            "a".into(), "b".into(), "c".into(), "d".into(),
-        ]);
+        let tet: BTreeSet<String> =
+            BTreeSet::from(["a".into(), "b".into(), "c".into(), "d".into()]);
         let bd = sc.boundary(&tet);
         assert_eq!(bd.len(), 4); // four triangular faces
     }
@@ -1734,9 +1738,9 @@ mod tests {
     #[test]
     fn test_nerve_preserves_coverage_intersections() {
         let sets = vec![
-            HashSet::from([1, 2]),   // test_0
-            HashSet::from([2, 3]),   // test_1
-            HashSet::from([3, 4]),   // test_2
+            HashSet::from([1, 2]), // test_0
+            HashSet::from([2, 3]), // test_1
+            HashSet::from([3, 4]), // test_2
         ];
         let sc = nerve(&sets);
         // 0-1 overlap at {2}, 1-2 overlap at {3}
@@ -1798,7 +1802,7 @@ mod tests {
         let mut sc = SimplicialComplex::new();
         sc.add_simplex(BTreeSet::from(["a".into(), "b".into()]));
         sc.add_simplex(BTreeSet::from(["a".into(), "b".into()])); // duplicate
-        // Vertices are deduplicated by BTreeSet, but simplex entries may duplicate
+                                                                  // Vertices are deduplicated by BTreeSet, but simplex entries may duplicate
         assert_eq!(sc.vertex_count(), 2);
     }
 
@@ -1815,7 +1819,7 @@ mod tests {
         let sets = vec![
             HashSet::from([1, 10]),
             HashSet::from([2, 10]),
-            HashSet::from([3, 10]),  // shares 10 with all → triple overlap!
+            HashSet::from([3, 10]), // shares 10 with all → triple overlap!
         ];
         let sc = nerve(&sets);
         assert!(sc.simplex_count(2) >= 1); // triple overlap at 10

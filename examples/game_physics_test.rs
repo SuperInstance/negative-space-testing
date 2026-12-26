@@ -2,8 +2,7 @@
 ///
 /// Real test: detect holes in collision meshes, find unreachable areas,
 /// identify disconnected regions in a game level.
-
-use negative_space_testing::{NegativeTest, SpaceMap, ConservationChecker};
+use negative_space_testing::{ConservationChecker, NegativeTest, SpaceMap};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +166,10 @@ fn main() {
         let w = level.walkable_cells();
         let r = ft.check_all(&w);
         assert!(r.is_clean(), "no pits");
-        println!("  Walkable cells (no pits): {}/{} ✓", r.clean_count, r.total_checked);
+        println!(
+            "  Walkable cells (no pits): {}/{} ✓",
+            r.clean_count, r.total_checked
+        );
 
         // SpaceMap
         let mut sm = SpaceMap::<&str, ()>::new();
@@ -254,13 +256,21 @@ fn main() {
         cc.update("ammo", 45.0);
         println!(
             "  {} ammo: 50 → 45 (within tolerance=5)",
-            if cc.is_conserved("ammo") { "✓" } else { "✗" }
+            if cc.is_conserved("ammo") {
+                "✓"
+            } else {
+                "✗"
+            }
         );
 
         cc.update("items", 1.0);
         println!(
             "  {} items: 0 → 1 (increase, fine)",
-            if cc.is_conserved("items") { "✓" } else { "✗" }
+            if cc.is_conserved("items") {
+                "✓"
+            } else {
+                "✗"
+            }
         );
 
         println!("  Violations: {:?}", cc.violations());

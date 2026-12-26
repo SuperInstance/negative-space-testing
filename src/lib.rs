@@ -17,7 +17,7 @@
 #![deny(unsafe_code)]
 
 #[cfg(feature = "serde")]
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 pub mod topology;
 
@@ -301,7 +301,8 @@ impl ConservationChecker {
 
     /// Register a conserved quantity with its initial value and tolerance
     pub fn register(&mut self, name: &str, initial_value: f64, tolerance: f64) {
-        self.initial.insert(name.to_string(), (initial_value, tolerance));
+        self.initial
+            .insert(name.to_string(), (initial_value, tolerance));
         self.current.insert(name.to_string(), initial_value);
     }
 
@@ -322,7 +323,8 @@ impl ConservationChecker {
         self.current
             .iter()
             .map(|(name, value)| {
-                let (_initial, tolerance) = self.initial.get(name).copied().unwrap_or((*value, 0.0));
+                let (_initial, tolerance) =
+                    self.initial.get(name).copied().unwrap_or((*value, 0.0));
                 ConservedQuantity {
                     name: name.clone(),
                     value: *value,
@@ -826,8 +828,8 @@ mod tests {
 
     #[test]
     fn test_crackle_basic() {
-        let mut cp = CracklePhase::<i32>::new()
-            .on_cool("no negatives", |vals| vals.iter().all(|v| *v >= 0));
+        let mut cp =
+            CracklePhase::<i32>::new().on_cool("no negatives", |vals| vals.iter().all(|v| *v >= 0));
         cp.fire(1);
         cp.fire(2);
         cp.fire(3);
@@ -838,8 +840,8 @@ mod tests {
 
     #[test]
     fn test_crackle_violation() {
-        let mut cp = CracklePhase::<i32>::new()
-            .on_cool("all positive", |vals| vals.iter().all(|v| *v > 0));
+        let mut cp =
+            CracklePhase::<i32>::new().on_cool("all positive", |vals| vals.iter().all(|v| *v > 0));
         cp.fire(1);
         cp.fire(-1);
         cp.fire(3);
@@ -867,13 +869,14 @@ mod tests {
 
     #[test]
     fn test_crackle_cooling_detects_patterns() {
-        let mut cp = CracklePhase::<f64>::new()
-            .on_cool("variance reasonable", |vals| {
-                if vals.is_empty() { return true; }
-                let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-                let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64;
-                var < 1000.0
-            });
+        let mut cp = CracklePhase::<f64>::new().on_cool("variance reasonable", |vals| {
+            if vals.is_empty() {
+                return true;
+            }
+            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+            let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64;
+            var < 1000.0
+        });
         for i in 0..100 {
             cp.fire((i as f64 * 0.1).sin());
         }
@@ -883,8 +886,7 @@ mod tests {
 
     #[test]
     fn test_crackle_empty() {
-        let mut cp = CracklePhase::<i32>::new()
-            .on_cool("non-empty", |vals| !vals.is_empty());
+        let mut cp = CracklePhase::<i32>::new().on_cool("non-empty", |vals| !vals.is_empty());
         let result = cp.cool();
         assert!(!result.is_sound()); // empty violates "non-empty"
     }
@@ -973,7 +975,7 @@ mod tests {
     fn test_cathedral_weighted_edges() {
         let mut cp = CathedralProbe::new(vec!["a", "b", "c"]);
         cp.connect("a", "b", 10.0); // Strong connection
-        cp.connect("b", "c", 0.1);  // Weak connection
+        cp.connect("b", "c", 0.1); // Weak connection
         let fiedler = cp.fiedler_value();
         assert!(fiedler > 0.0);
     }
@@ -986,9 +988,7 @@ mod tests {
         let nt = NegativeTest::<Vec<i32>>::new()
             .forbid("empty output", |v| v.is_empty())
             .forbid("contains negative", |v| v.iter().any(|x| *x < 0))
-            .forbid("unsorted", |v| {
-                v.windows(2).any(|w| w[0] > w[1])
-            });
+            .forbid("unsorted", |v| v.windows(2).any(|w| w[0] > w[1]));
 
         let output = vec![1, 2, 3, 4, 5];
         let result = nt.check(&output);
@@ -1000,11 +1000,10 @@ mod tests {
         let mut cc = ConservationChecker::new();
         cc.register("total_output", 100.0, 1.0);
 
-        let mut cp = CracklePhase::<f64>::new()
-            .on_cool("sum near 100", |vals| {
-                let total: f64 = vals.iter().sum();
-                (total - 100.0).abs() < 5.0
-            });
+        let mut cp = CracklePhase::<f64>::new().on_cool("sum near 100", |vals| {
+            let total: f64 = vals.iter().sum();
+            (total - 100.0).abs() < 5.0
+        });
 
         // Fire 10 values that sum to 100
         for v in [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0] {
@@ -1024,8 +1023,7 @@ mod tests {
         sm.forbid("error");
         sm.forbid("overflow");
 
-        let nt = NegativeTest::<i32>::new()
-            .forbid("negative", |x| *x < 0);
+        let nt = NegativeTest::<i32>::new().forbid("negative", |x| *x < 0);
 
         let results = vec![("ok", vec![1, 2, 3]), ("error", vec![-1, 2, 3])];
         for (key, values) in &results {
